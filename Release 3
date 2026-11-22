@@ -16,30 +16,75 @@ struct order {
     char time_of_order[16];
 };
 
-int increase_capacity(struct order** orders, int* capacity) {
-    int new_capacity;
-    if (*capacity == 0) {
-        new_capacity = 2;
+struct order* createArray(int size)
+{
+    if (size <= 0) {
+        return NULL;
     }
-    else {
-        if (*capacity > INT_MAX / 2) {
-            return 0;
-        }
-        new_capacity = *capacity * 2;
+
+    if ((size_t)size > SIZE_MAX / sizeof(struct order)) {
+        return NULL;
     }
+
+    return malloc((size_t)size * sizeof(struct order));
+}
+
+void initArray(struct order a[], int size)
+{
+    for (int i = 0; i < size; i++) {
+        a[i] = (struct order){ 0 };
+    }
+}
+
+void displayArray(const struct order a[], int size)
+{
+    for (int i = 0; i < size; i++) {
+        const struct order* current = a + i;
+
+        printf("%d. %s %s | Urgent: %s | Type: %s | Time: %s\n",
+            i + 1,
+            (*(a + i)).name,
+            current->surname,
+            current->is_urgent ? "Yes" : "No",
+            current->type_of_order == 1 ? "Photo printing" :
+            current->type_of_order == 2 ? "Film development" : "Both",
+            current->time_of_order);
+    }
+}
+
+int increase_capacity(struct order** orders, int* capacity)
+{
+    int old_capacity = *capacity;
+
+    if (old_capacity <= 0 || old_capacity > INT_MAX / 2) {
+        return 0;
+    }
+
+    int new_capacity = old_capacity * 2;
+
     if ((size_t)new_capacity > SIZE_MAX / sizeof(struct order)) {
         return 0;
     }
+
     struct order* temp = realloc(
         *orders,
         (size_t)new_capacity * sizeof(struct order)
     );
+
     if (temp == NULL) {
         return 0;
     }
+
     *orders = temp;
+    initArray(*orders + old_capacity, new_capacity - old_capacity);
     *capacity = new_capacity;
     return 1;
+}
+
+void freeMemory(struct order** orders)
+{
+    free(*orders);
+    *orders = NULL;
 }
 
 // Read a whole line, including empty input.
@@ -230,15 +275,7 @@ int user_menu(struct order** orders, int order_amount,
 
         case '2':
             printf("Total orders: %d\n", order_amount);
-
-            for (int i = 0; i < order_amount; i++) {
-                printf("%d. %s %s | Urgent: %s | Type: %d\n",
-                    i + 1,
-                    (*orders)[i].name,
-                    (*orders)[i].surname,
-                    (*orders)[i].is_urgent ? "Yes" : "No",
-                    (*orders)[i].type_of_order);
-            }
+            displayArray(*orders, order_amount);
             break;
 
         case 'q':
@@ -281,16 +318,7 @@ void admin_menu(const struct order orders[], int order_amount)
                 printf("No orders have been created.\n");
             }
 
-            for (int i = 0; i < order_amount; i++) {
-                printf("%d. %s %s | Urgent: %s | Type: %s | Time: %s\n",
-                    i + 1,
-                    orders[i].name,
-                    orders[i].surname,
-                    orders[i].is_urgent ? "Yes" : "No",
-                    orders[i].type_of_order == 1 ? "Photo printing" :
-                    orders[i].type_of_order == 2 ? "Film development" : "Both",
-                    orders[i].time_of_order);
-            }
+            displayArray(orders, order_amount);
             break;
 
         case 'q':
@@ -306,10 +334,16 @@ void admin_menu(const struct order orders[], int order_amount)
 
 int main(void)
 {
-    struct order* orders = NULL;
-
-    int capacity = 0;
+    int capacity = 2;
     int order_amount = 0;
+    struct order* orders = createArray(capacity);
+
+    if (orders == NULL) {
+        printf("Memory allocation failed.\n");
+        return 1;
+    }
+
+    initArray(orders, capacity);
 
     time_t now = time(NULL);
     struct tm local_time;
@@ -329,7 +363,7 @@ int main(void)
 
         result = read_input(input, sizeof input);
         if (result == 0) {
-            free(orders);
+            freeMemory(&orders);
             return 1;
         }
         if (result == -1 || input[0] == '\0' || input[1] != '\0') {
@@ -353,7 +387,7 @@ int main(void)
 
         case 'q':
         case 'Q':
-            free(orders);
+            freeMemory(&orders);
             return 0;
 
         default:
