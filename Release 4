@@ -1,0 +1,815 @@
+#include <stdio.h>
+#include <stdbool.h>
+#include <time.h>
+#include <string.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <stdint.h>
+#include <errno.h>
+
+struct order {
+    char name[50];
+    char surname[50];
+    bool is_urgent;
+    char urgent_choice;
+    // 1 - photo printing, 2 - film development, 3 - both
+    int type_of_order;
+    char time_of_order[16];
+    bool is_paid;
+    int photo_amount;
+};
+
+struct inventory {
+    int paper;
+    int yellow;
+    int cyan;
+    int magenta;
+};
+
+struct order* createArray(int size)
+{
+    if (size <= 0) {
+        return NULL;
+    }
+
+    if ((size_t)size > SIZE_MAX / sizeof(struct order)) {
+        return NULL;
+    }
+
+    return malloc((size_t)size * sizeof(struct order));
+}
+
+void initArray(struct order a[], int size)
+{
+    for (int i = 0; i < size; i++) {
+        a[i] = (struct order){ 0 };
+    }
+}
+
+void displayArray(const struct order a[], int size,
+    int payment_filter)
+{
+    int displayed = 0;
+    for (int i = 0; i < size; i++) {
+        const struct order* current = a + i;
+        if (payment_filter == 1 && !current->is_paid) {
+            continue;
+        }
+        if (payment_filter == 2 && current->is_paid) {
+            continue;
+        }
+        printf("%d. %s %s | Urgent: %s | "
+            "Type: %s | Time: %s | "
+            "Photos: %d | Payment: %s\n",
+            i + 1,
+            (*(a + i)).name,
+            current->surname,
+            current->is_urgent ? "Yes" : "No",
+            current->type_of_order == 1 ? "Photo printing" :
+            current->type_of_order == 2 ? "Film development" :
+            "Both",
+            current->time_of_order,
+            current->photo_amount,
+            current->is_paid ? "Paid" : "Unpaid");
+        displayed++;
+    }
+
+    if (displayed == 0) {
+        printf("No matching orders found.\n");
+    }
+}
+
+int increase_capacity(struct order** orders, int* capacity)
+{
+    int old_capacity = *capacity;
+
+    if (old_capacity <= 0 || old_capacity > INT_MAX / 2) {
+        return 0;
+    }
+
+    int new_capacity = old_capacity * 2;
+
+    if ((size_t)new_capacity > SIZE_MAX / sizeof(struct order)) {
+        return 0;
+    }
+
+    struct order* temp = realloc(
+        *orders,
+        (size_t)new_capacity * sizeof(struct order)
+    );
+
+    if (temp == NULL) {
+        return 0;
+    }
+
+    *orders = temp;
+    initArray(*orders + old_capacity, new_capacity - old_capacity);
+    *capacity = new_capacity;
+    return 1;
+}
+
+bool checkStock(const struct inventory* stock, int amount)
+{
+    if (amount <= 0) {
+        return false;
+    }
+
+    return stock->paper >= amount &&
+        stock->yellow >= amount &&
+        stock->cyan >= amount &&
+        stock->magenta >= amount;
+}
+
+void useStock(struct inventory* stock, int amount)
+{
+    stock->paper -= amount;
+    stock->yellow -= amount;
+    stock->cyan -= amount;
+    stock->magenta -= amount;
+}
+
+void freeMemory(struct order** orders)
+{
+    free(*orders);
+    *orders = NULL;
+}
+
+int saveOrders(const struct order orders[], int order_amount)
+{
+    FILE* f = fopen("saved_orders.txt", "w");
+    if (f == NULL) {
+        printf("Failed to open file for saving.\n");
+        return 0;
+    }
+    for (int i = 0; i < order_amount; i++) {
+        if (fprintf(f, "%s %s %d %d %s %d %d\n",
+            orders[i].name,
+            orders[i].surname,
+            orders[i].is_urgent,
+            orders[i].type_of_order,
+            orders[i].time_of_order,
+            orders[i].is_paid,
+            orders[i].photo_amount) < 0) {
+            printf("Failed to write order to file.\n");
+            fclose(f);
+            return 0;
+        }
+    }
+
+    if (fclose(f) != 0) {
+        printf("Failed to finish saving orders.\n");
+        return 0;
+    }
+
+    printf("%d orders saved successfully.\n", order_amount);
+    return 1;
+}
+
+int loadOrders(struct order** orders, int* capacity)
+{
+    FILE* f = fopen("saved_orders.txt", "r");
+    if (f == NULL) {
+        printf("Could not open saved orders file.\n");
+        return 0;
+    }
+    int order_amount = 0;
+    int urgent;
+    char line[256];
+    int paid;
+    struct order loaded_order;
+    while (fgets(line, sizeof line, f) != NULL) {
+        loaded_order = (struct order){ 0 };
+        int result = sscanf_s(line,
+            "%49s %49s %d %d %15s %d %d",
+            loaded_order.name, (unsigned)sizeof loaded_order.name, loaded_order.surname, (unsigned)sizeof loaded_order.surname, &urgent, &loaded_order.type_of_order, loaded_order.time_of_order, (unsigned)sizeof loaded_order.time_of_order, &paid, &loaded_order.photo_amount);
+        // Validate the loaded order.
+        if (result != 7 ||
+            (urgent != 0 && urgent != 1) ||
+            (paid != 0 && paid != 1) ||
+            loaded_order.type_of_order < 1 ||
+            loaded_order.type_of_order > 3 ||
+            loaded_order.photo_amount < 0 ||
+            (loaded_order.type_of_order == 2 &&
+                loaded_order.photo_amount != 0) ||
+            (loaded_order.type_of_order != 2 &&
+                loaded_order.photo_amount == 0)) {
+
+            printf("Invalid saved order. Skipping.\n");
+            continue;
+        }
+        // Increase capacity if the array is full.
+        if (order_amount == *capacity) {
+            if (!increase_capacity(orders, capacity)) {
+                printf("Memory allocation failed while loading.\n");
+                fclose(f);
+                return -1;
+            }
+        }
+        loaded_order.is_urgent = (urgent == 1);
+        loaded_order.urgent_choice =
+            loaded_order.is_urgent ? 'y' : 'n';
+        loaded_order.is_paid = (paid == 1);
+        // Store the loaded order in the array.
+        (*orders)[order_amount] = loaded_order;
+        order_amount++;
+    }
+    if (ferror(f)) {
+        printf("Failed to read saved orders.\n");
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+    printf("%d orders loaded successfully.\n", order_amount);
+    return order_amount;
+}
+
+// Read a whole line, including empty input.
+// Returns 1 for a line, 0 for end of input, or -1 for a long line.
+int read_input(char input[], int size)
+{
+    int ch;
+    int i = 0;
+
+    if (fgets(input, size, stdin) == NULL) {
+        return 0;
+    }
+
+    while (input[i] != '\0') {
+        i++;
+    }
+
+    if (i > 0 && input[i - 1] == '\n') {
+        input[i - 1] = '\0';
+    }
+    else if (!feof(stdin)) {
+        // Remove any characters that did not fit in the input array.
+        while ((ch = getchar()) != '\n' && ch != EOF) {
+        }
+        return -1;
+    }
+
+    return 1;
+}
+
+// Treat lines containing only spaces or tabs as empty.
+int is_blank(const char input[])
+{
+    for (int i = 0; input[i] != '\0'; i++) {
+        if (input[i] != ' ' && input[i] != '\t' && input[i] != '\r') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Names use a single word, just like the original scanf_s("%s") input.
+int valid_name(const char input[])
+{
+    for (int i = 0; input[i] != '\0'; i++) {
+        if (input[i] == ' ' || input[i] == '\t' || input[i] == '\r') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int saveStock(const struct inventory* stock)
+{
+    FILE* f = fopen("inventory.txt", "w");
+
+    if (f == NULL) {
+        printf("Failed to save inventory.\n");
+        return 0;
+    }
+
+    int result = fprintf(f, "%d %d %d %d\n",
+        stock->paper,
+        stock->yellow,
+        stock->cyan,
+        stock->magenta);
+
+    int closed = fclose(f);
+
+    if (result < 0 || closed != 0) {
+        printf("Failed to save inventory.\n");
+        return 0;
+    }
+
+    return 1;
+}
+
+int loadStock(struct inventory* stock)
+{
+    FILE* f = fopen("inventory.txt", "r");
+
+    if (f == NULL) {
+        printf("Could not open inventory file.\n");
+        return 0;
+    }
+    struct inventory loaded_stock;
+    int result = fscanf_s(f, "%d %d %d %d",
+        &loaded_stock.paper,
+        &loaded_stock.yellow,
+        &loaded_stock.cyan,
+        &loaded_stock.magenta);
+    fclose(f);
+    if (result != 4 ||
+        loaded_stock.paper < 0 ||
+        loaded_stock.yellow < 0 ||
+        loaded_stock.cyan < 0 ||
+        loaded_stock.magenta < 0) {
+        printf("Invalid inventory file.\n");
+        return -1;
+    }
+    *stock = loaded_stock;
+    return 1;
+}
+
+int user_order_creation(struct order orders[],
+    int order_amount,
+    const char order_time[],
+    struct inventory* stock)
+{
+    printf("Please fill form:\n");
+
+    struct order new_order = { 0 };
+    char input[128];
+    int result;
+
+    // NAME VALIDATION
+    while (1) {
+        printf("Name: ");
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return 0;
+        }
+        if (result == -1 || strlen(input) > 49) {
+            printf("Invalid name. Maximum 49 characters.\n");
+        }
+        else if (is_blank(input)) {
+            printf("Invalid name. Name cannot be empty.\n");
+        }
+        else if (!valid_name(input)) {
+            printf("Invalid name. Enter a single word.\n");
+        }
+        else {
+            snprintf(new_order.name, sizeof new_order.name, "%.49s", input);
+            break;
+        }
+    }
+
+    // SURNAME VALIDATION
+    while (1) {
+        printf("Surname: ");
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return 0;
+        }
+        if (result == -1 || strlen(input) > 49) {
+            printf("Invalid surname. Maximum 49 characters.\n");
+        }
+        else if (is_blank(input)) {
+            printf("Invalid surname. Surname cannot be empty.\n");
+        }
+        else if (!valid_name(input)) {
+            printf("Invalid surname. Enter a single word.\n");
+        }
+        else {
+            snprintf(new_order.surname, sizeof new_order.surname, "%.49s", input);
+            break;
+        }
+    }
+
+    // URGENCY VALIDATION
+    while (1) {
+        printf("Is the order urgent? (y/n): ");
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return 0;
+        }
+        if (result == 1 && input[1] == '\0' &&
+            (input[0] == 'y' || input[0] == 'Y' ||
+                input[0] == 'n' || input[0] == 'N')) {
+            new_order.urgent_choice = input[0];
+            new_order.is_urgent = (input[0] == 'y' || input[0] == 'Y');
+            break;
+        }
+        printf("Invalid urgency. Enter y or n.\n");
+    }
+
+    // ORDER TYPE VALIDATION
+    while (1) {
+        printf("Type of order (1 - Photo printing, 2 - Film development, 3 - Both): ");
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return 0;
+        }
+        if (result == 1 && input[1] == '\0' &&
+            (input[0] == '1' || input[0] == '2' || input[0] == '3')) {
+            new_order.type_of_order = input[0] - '0';
+            break;
+        }
+        printf("Invalid order type. Enter 1, 2, or 3.\n");
+    }
+
+    if (new_order.type_of_order == 1 ||
+        new_order.type_of_order == 3) {
+
+        while (1) {
+            printf("How many photos would you like to print? ");
+
+            result = read_input(input, sizeof input);
+
+            if (result == 0) {
+                return 0;
+            }
+
+            char* end;
+            errno = 0;
+            long amount = strtol(input, &end, 10);
+
+            if (result == -1 ||
+                errno == ERANGE ||
+                end == input ||
+                *end != '\0' ||
+                amount <= 0 ||
+                amount > INT_MAX) {
+
+                printf("Invalid amount.\n");
+                continue;
+            }
+
+            new_order.photo_amount = (int)amount;
+            break;
+        }
+
+        if (!checkStock(stock, new_order.photo_amount)) {
+            printf("We apologise for the inconvenience.\n");
+            printf("There is not enough paper or ink "
+                "to complete your order.\n");
+            printf("Please try again later.\n");
+
+            return 0;
+        }
+    }
+
+    snprintf(new_order.time_of_order,
+        sizeof new_order.time_of_order,
+        "%s", order_time);
+
+    // Store the new order only after all input has been validated.
+    if (new_order.photo_amount > 0) {
+        useStock(stock, new_order.photo_amount);
+    }
+    orders[order_amount] = new_order;
+
+    printf("Order created for: %s %s\n\n",
+        new_order.name,
+        new_order.surname);
+
+    return 1;
+}
+
+void confirmPayment(struct order orders[], int order_amount)
+{
+    if (order_amount == 0) {
+        printf("No orders available.\n");
+        return;
+    }
+    displayArray(orders, order_amount, 2);
+    char input[128];
+    printf("Enter the order number to pay for: ");
+    if (read_input(input, sizeof input) != 1) {
+        return;
+    }
+    char* end;
+    errno = 0;
+    long number = strtol(input, &end, 10);
+    if (errno == ERANGE ||
+        end == input ||
+        *end != '\0' ||
+        number < 1 ||
+        number > order_amount) {
+        printf("Invalid order number.\n");
+        return;
+    }
+    if (orders[number - 1].is_paid) {
+        printf("This order has already been paid for.\n");
+        return;
+    }
+    printf("Confirm payment? (y/n): ");
+    if (read_input(input, sizeof input) != 1) {
+        return;
+    }
+    if (strcmp(input, "y") == 0 ||
+        strcmp(input, "Y") == 0) {
+        orders[number - 1].is_paid = true;
+        printf("Payment successfully confirmed.\n");
+    }
+    else {
+        printf("Payment cancelled.\n");
+    }
+}
+
+int user_menu(struct order** orders,
+    int order_amount,
+    int* capacity,
+    const char order_time[],
+    struct inventory* stock)
+{
+    char choice;
+    char input[128];
+    int result;
+
+    while (1) {
+        printf("Available user options:\n"
+            "1. Create new order\n"
+            "2. View order status\n"
+            "3. Confirm payment\n"
+            "Q - Quit\n"
+            "Please select option: ");
+
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return order_amount;
+        }
+        if (result == -1 || input[0] == '\0' || input[1] != '\0') {
+            printf("Invalid menu input. Enter 1, 2, 3, or Q.\n");
+            continue;
+        }
+        choice = input[0];
+
+        switch (choice) {
+        case '1':
+            if (order_amount == *capacity) {
+                if (!increase_capacity(orders, capacity)) {
+                    printf("Memory allocation failed.\n");
+                    break;
+                }
+            }
+            if (user_order_creation(*orders, order_amount,
+                order_time, stock)) {
+                order_amount++;
+            }
+            break;
+
+        case '2':
+            printf("Total orders: %d\n", order_amount);
+            displayArray(*orders, order_amount, 0);
+            break;
+
+        case '3':
+            confirmPayment(*orders, order_amount);
+            break;
+
+        case 'q':
+        case 'Q':
+            return order_amount;
+
+        default:
+            printf("Invalid input: %c\n", choice);
+            break;
+        }
+    }
+}
+
+void displayStock(const struct inventory* stock)
+{
+    printf("\nCurrent inventory:\n");
+    printf("Paper: %d sheets\n", stock->paper);
+    printf("Yellow ink: %d units\n", stock->yellow);
+    printf("Cyan ink: %d units\n", stock->cyan);
+    printf("Magenta ink: %d units\n\n", stock->magenta);
+}
+
+void admin_menu(const struct order orders[],
+    int order_amount,
+    const struct inventory* stock)
+{
+    char choice;
+    char input[128];
+    int result;
+
+    while (1) {
+        printf("Available admin options:\n"
+            "1. View all orders\n"
+            "2. View paid orders\n"
+            "3. View unpaid orders\n"
+            "4. View inventory\n"
+            "Q - Quit\n"
+            "Please select option: ");
+
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            return;
+        }
+        if (result == -1 || input[0] == '\0' || input[1] != '\0') {
+            printf("Invalid menu input. Enter 1, 2, 3, 4, or Q.\n");
+            continue;
+        }
+        choice = input[0];
+
+        switch (choice) {
+        case '1':
+            displayArray(orders, order_amount, 0);
+            break;
+
+        case '2':
+            displayArray(orders, order_amount, 1);
+            break;
+
+        case '3':
+            displayArray(orders, order_amount, 2);
+            break;
+
+        case '4':
+            displayStock(stock);
+            break;
+
+        case 'q':
+        case 'Q':
+            return;
+
+        default:
+            printf("Invalid input: %c\n", choice);
+            break;
+        }
+    }
+}
+
+void addStock(int* resource)
+{
+    char input[128];
+    printf("Enter amount to add: ");
+    if (read_input(input, sizeof input) != 1) {
+        return;
+    }
+    char* end;
+    errno = 0;
+    long amount = strtol(input, &end, 10);
+
+    if (errno == ERANGE ||
+        end == input ||
+        *end != '\0' ||
+        amount <= 0 ||
+        amount > INT_MAX - *resource) {
+        printf("Invalid amount.\n");
+        return;
+    }
+    *resource += (int)amount;
+    printf("Inventory successfully updated.\n");
+}
+
+void photographer_menu(struct inventory* stock,
+    const struct order orders[],
+    int order_amount)
+{
+    char input[128];
+    while (1) {
+        printf("\nAvailable photographer options:\n"
+            "1. View inventory\n"
+            "2. Add paper\n"
+            "3. Add yellow ink\n"
+            "4. Add cyan ink\n"
+            "5. Add magenta ink\n"
+            "6. View paid orders\n"
+            "Q - Quit\n"
+            "Please select option: ");
+        int result = read_input(input, sizeof input);
+        if (result == 0) {
+            return;
+        }
+        if (result == -1 ||
+            input[0] == '\0' ||
+            input[1] != '\0') {
+            printf("Invalid menu input.\n");
+            continue;
+        }
+        switch (input[0]) {
+        case '1':
+            displayStock(stock);
+            break;
+
+        case '2':
+            addStock(&stock->paper);
+            break;
+
+        case '3':
+            addStock(&stock->yellow);
+            break;
+
+        case '4':
+            addStock(&stock->cyan);
+            break;
+
+        case '5':
+            addStock(&stock->magenta);
+            break;
+
+        case '6':
+            displayArray(orders, order_amount, 1);
+            break;
+
+        case 'q':
+        case 'Q':
+            return;
+
+        default:
+            printf("Invalid input.\n");
+            break;
+        }
+    }
+}
+
+int main(void)
+{
+    int capacity = 2;
+    int order_amount = 0;
+    struct order* orders = createArray(capacity);
+
+    if (orders == NULL) {
+        printf("Memory allocation failed.\n");
+        return 1;
+    }
+
+    initArray(orders, capacity);
+
+    // Load previously saved orders.
+    order_amount = loadOrders(&orders, &capacity);
+
+    if (order_amount == -1) {
+        freeMemory(&orders);
+        return 1;
+    }
+
+    struct inventory stock = { 100, 100, 100, 100 };
+
+    if (loadStock(&stock) == -1) {
+        freeMemory(&orders);
+        return 1;
+    }
+
+    time_t now = time(NULL);
+    struct tm local_time;
+    char buffer[16] = "unknown";
+
+    if (localtime_s(&local_time, &now) == 0) {
+        strftime(buffer, sizeof buffer, "%m%Y", &local_time);
+    }
+
+    char type_of_pov;
+    char input[128];
+    int result;
+
+    while (1) {
+        printf("Who is using the program? "
+            "(u-user, a-admin, p-photographer, q-quit): ");
+
+        result = read_input(input, sizeof input);
+        if (result == 0) {
+            int orders_saved = saveOrders(orders, order_amount);
+            int stock_saved = saveStock(&stock);
+            freeMemory(&orders);
+            return (orders_saved && stock_saved) ? 0 : 1;
+        }
+        if (result == -1 || input[0] == '\0' || input[1] != '\0') {
+            printf("Invalid menu input. Enter u, a, p, or q.\n");
+            continue;
+        }
+        type_of_pov = input[0];
+
+        switch (type_of_pov) {
+        case 'u':
+            order_amount = user_menu(
+                &orders, order_amount, &capacity, buffer, &stock);
+            break;
+
+        case 'a':
+            admin_menu(orders, order_amount, &stock);
+            break;
+
+        case 'p':
+            photographer_menu(&stock, orders, order_amount);
+            break;
+
+        case 'q':
+        case 'Q':
+        {
+            int orders_saved = saveOrders(orders, order_amount);
+            int stock_saved = saveStock(&stock);
+
+            if (!orders_saved || !stock_saved) {
+                printf("Failed to save program data.\n");
+                break;
+            }
+
+            freeMemory(&orders);
+            return 0;
+        }
+
+        default:
+            printf("Invalid input: %c\n", type_of_pov);
+            break;
+        }
+    }
+}
